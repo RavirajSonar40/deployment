@@ -31,6 +31,9 @@ node_modules/
 web/frontend/node_modules/
 web/frontend/.next/
 web/backend/outputs/
+web/backend/uploads/
+web/backend/data/csv/
+web/backend/data/*.zip
 /results/
 
 # Jupyter Notebook

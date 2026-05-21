@@ -51,6 +51,11 @@ export const api = {
     return `${API_BASE}/api/download/${jobId}/${type}`;
   },
 
+  /** Get public URL for the original uploaded image */
+  getOriginalImageUrl(jobId: string): string {
+    return `${API_BASE}/outputs/${jobId}/original.png`;
+  },
+
   /** Get WebSocket URL for a job */
   getWsUrl(jobId: string): string {
     return `${WS_BASE}/ws/progress/${jobId}`;

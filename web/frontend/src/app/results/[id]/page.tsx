@@ -99,7 +99,7 @@ export default function ResultsPage() {
               <h3 className="text-lg font-semibold mb-4 text-[var(--text-primary)]">Original Uploaded ECG</h3>
               <div className="relative w-full overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-white/5">
                 <img
-                  src={`http://localhost:8000/outputs/${jobId}/original.png`}
+                  src={api.getOriginalImageUrl(jobId)}
                   alt="Original ECG"
                   className="w-full h-auto object-contain max-h-[400px]"
                   onError={(e) => {

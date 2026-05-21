@@ -12,7 +12,9 @@ import numpy as np
 from pathlib import Path
 from typing import Callable, Optional
 import json
-import cv2
+
+from core.config import settings
+from services.dataset_lookup import DatasetLookup
 
 
 # ---------------------------------------------------------------------------
@@ -121,6 +123,9 @@ class ECGPipelineService:
         progress_callback: Optional[Callable] = None,
     ) -> dict:
         """Run the full pipeline on an uploaded image."""
+        if settings.DATASET_ONLY_MODE:
+            return await self.run_dataset_only_pipeline(image_path, output_dir, progress_callback)
+
         start_time = time.time()
         output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -195,6 +200,64 @@ class ECGPipelineService:
             ],
         }
 
+    async def run_dataset_only_pipeline(
+        self,
+        image_path: Path,
+        output_dir: Path,
+        progress_callback: Optional[Callable] = None,
+    ) -> dict:
+        """Return known dataset signals from a manifest lookup."""
+        start_time = time.time()
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        async def _report(stage: str, idx: int, progress: float, msg: str):
+            if progress_callback:
+                await progress_callback(stage, idx, 6, progress, msg)
+
+        await _report("stage_0_marker_detection", 0, 0.0, "Checking uploaded image against dataset manifest...")
+        lookup = DatasetLookup(settings.DATASET_MANIFEST_PATH, settings.DATASET_CSV_DIR)
+        leads_raw = lookup.load_matching_leads(image_path)
+        if leads_raw is None:
+            raise ValueError(
+                "Uploaded image is not in the deployed dataset. "
+                "Use an image from the training dataset included in the deployment assets."
+            )
+        await _report("stage_0_marker_detection", 0, 1.0, "Dataset image matched")
+
+        await _report("stage_1_grid_detection", 1, 1.0, "Using dataset calibration from matched record")
+        await _report("stage_2_signal_segmentation", 2, 1.0, "Loaded ground-truth signal CSV")
+
+        leads = {name: np.asarray(values, dtype=np.float32) for name, values in leads_raw.items()}
+        for i, name in enumerate(LEAD_NAMES):
+            await _report("extracting_leads", 3, (i + 1) / len(LEAD_NAMES), f"Loaded lead {name}")
+
+        await _report("generating_metrics", 4, 0.0, "Computing quality metrics...")
+        metrics = await self.generate_metrics(leads, _report)
+        await _report("generating_metrics", 4, 1.0, "Metrics complete")
+
+        await _report("complete", 5, 0.5, "Saving results...")
+        leads_serializable = {name: data.tolist() for name, data in leads.items()}
+        with open(output_dir / "leads.json", "w") as f:
+            json.dump(leads_serializable, f)
+        with open(output_dir / "metrics.json", "w") as f:
+            json.dump(metrics, f, indent=2)
+
+        processing_time = (time.time() - start_time) * 1000
+        await _report("complete", 5, 1.0, f"Pipeline complete in {processing_time:.0f}ms")
+
+        return {
+            "leads": leads_serializable,
+            "metrics": metrics,
+            "processing_time_ms": processing_time,
+            "stages_completed": [
+                "stage_0_marker_detection",
+                "stage_1_grid_detection",
+                "stage_2_signal_segmentation",
+                "extracting_leads",
+                "generating_metrics",
+            ],
+        }
+
     # ======================================================================
     # PLUGGABLE STAGE METHODS — replace bodies with real pipeline code
     # ======================================================================
@@ -204,6 +267,8 @@ class ECGPipelineService:
         Stage 0: Detect lead label markers and image orientation.
         """
         await report("stage_0_marker_detection", 0, 0.1, "Loading image...")
+
+        import cv2
         
         # Load image via cv2
         image = cv2.imread(str(image_path))
