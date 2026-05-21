@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { Loader2, ArrowRight, RotateCcw } from "lucide-react";
@@ -21,6 +21,7 @@ export default function UploadPage() {
   const [stageProgress, setStageProgress] = useState(0);
   const [logs, setLogs] = useState<string[]>([]);
   const [wsUrl, setWsUrl] = useState<string | null>(null);
+  const completionHandledRef = useRef(false);
 
   const handleMessage = useCallback((event: ProcessingEvent) => {
     if (event.stage) setCurrentStage(event.stage);
@@ -29,6 +30,8 @@ export default function UploadPage() {
   }, []);
 
   const handleComplete = useCallback((resultsUrl: string) => {
+    if (completionHandledRef.current) return;
+    completionHandledRef.current = true;
     setCurrentStage("complete");
     setStageProgress(1);
     setLogs((prev) => [...prev, "✓ Pipeline complete — redirecting to results..."]);
@@ -50,9 +53,41 @@ export default function UploadPage() {
     onError: handleError,
   });
 
+  useEffect(() => {
+    if (!processing || !jobId || currentStage === "complete") return;
+
+    const interval = window.setInterval(async () => {
+      try {
+        const status = await api.getStatus(jobId);
+        if (status.current_stage) setCurrentStage(status.current_stage);
+        setStageProgress(status.progress ?? 0);
+
+        if (status.error || status.status === "failed") {
+          handleError(status.error || "Processing failed");
+          return;
+        }
+
+        if (status.status === "complete" || status.progress >= 1) {
+          await api.getResults(jobId);
+          setLogs((prev) =>
+            prev.some((line) => line.includes("Status fallback detected completion"))
+              ? prev
+              : [...prev, "Status fallback detected completion"]
+          );
+          handleComplete(`/api/results/${jobId}`);
+        }
+      } catch {
+        // WebSocket remains the primary channel; polling is only a fallback.
+      }
+    }, 2000);
+
+    return () => window.clearInterval(interval);
+  }, [processing, jobId, currentStage, handleComplete, handleError]);
+
   const handleStartProcessing = async () => {
     if (!jobId) return;
     setProcessing(true);
+    completionHandledRef.current = false;
     setLogs(["Connecting to pipeline..."]);
     setCurrentStage(null);
     setStageProgress(0);
@@ -79,6 +114,7 @@ export default function UploadPage() {
     setStageProgress(0);
     setLogs([]);
     setWsUrl(null);
+    completionHandledRef.current = false;
   };
 
   return (
